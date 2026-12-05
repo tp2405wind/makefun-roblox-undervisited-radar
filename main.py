@@ -36,11 +36,11 @@ def shortlist(games):
         game_id = game["id"]
         slope, r_squared = trend(daily)
 
-        if active >= 7 and slope > 0.07 and r_squared > 0.6:
+        if active >= 5 and slope > 0.07 and r_squared > 0.6:
             steady_count += 1
             # Estimate relative daily growth using only days since release.
             released_days = daily[-game["days_since_release"]:]
-            relative_slope, _ = trend([math.log1p(value) for value in released_days])
+            relative_slope, _ = trend([math.log1p(max(0, value)) for value in released_days])
             fast_count += relative_slope > 0.09
             level = (daily[-1] + sum(daily[-3:]) / 3) / 2
             growth = min(0.12, max(0, relative_slope))
