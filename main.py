@@ -1,89 +1,93 @@
-"""Rank eligible games by projected traffic and early launch engagement."""
+"""Rank eligible Roblox games by evidence of sustained growth."""
 
 import json
-import math
 import os
-import sys
+from math import expm1, log1p
 from pathlib import Path
+import sys
 
 
-def trend(values):
-    center = (len(values) - 1) / 2
-    mean = sum(values) / len(values)
-    x_variance = sum((day - center) ** 2 for day in range(len(values)))
-    y_variance = sum((value - mean) ** 2 for value in values)
+def fit(points):
+    """Return the least-squares slope and coefficient of determination."""
+    count = len(points)
+    if count < 2:
+        return 0.0, 0.0
+    mean_day = sum(day for day, _ in points) / count
+    mean_value = sum(value for _, value in points) / count
+    day_variation = sum((day - mean_day) ** 2 for day, _ in points)
+    value_variation = sum((value - mean_value) ** 2 for _, value in points)
     covariance = sum(
-        (day - center) * (value - mean) for day, value in enumerate(values)
+        (day - mean_day) * (value - mean_value) for day, value in points
     )
-    slope = covariance / x_variance
-    r_squared = covariance**2 / (x_variance * y_variance) if y_variance else 0
-    return slope, r_squared
+    if not day_variation or not value_variation:
+        return 0.0, 0.0
+    return covariance / day_variation, covariance**2 / (day_variation * value_variation)
 
 
-def shortlist(games):
-    steady_count = 0
-    fast_count = 0
+def rank(snapshot):
+    games = snapshot["games"] if isinstance(snapshot, dict) else snapshot
     steady = []
     launches = []
+    steady_count = fast_count = 0
+
     for game in games:
         visits = game["visits"]
         if visits >= 25_000:
             continue
         daily = game["daily_visits"]
-        active = sum(value > 0 for value in daily)
-        favorites = game["favorites"] / visits if visits else 0
+        active = [(day, log1p(max(0, value))) for day, value in enumerate(daily) if value]
+        slope, fit_quality = fit(list(enumerate(daily)))
+        growth, _ = fit(active)
+        favorite_rate = game["favorites"] / visits if visits else 0.0
         session = game["avg_session_min"]
         game_id = game["id"]
-        slope, r_squared = trend(daily)
+        last_three = sum(daily[-3:])
+        recent_slope, _ = fit(list(enumerate(daily[-4:])))
+        rollover = slope > 0 and recent_slope < 0
 
-        if active >= 5 and slope > 0.07 and r_squared > 0.6:
+        if len(active) >= 5 and slope > 0.07 and fit_quality > 0.6:
             steady_count += 1
-            # Estimate relative daily growth using only days since release.
-            released_days = daily[-game["days_since_release"]:]
-            relative_slope, _ = trend([math.log1p(max(0, value)) for value in released_days])
-            fast_count += relative_slope > 0.09
-            level = (daily[-1] + sum(daily[-3:]) / 3) / 2
-            growth = min(0.12, max(0, relative_slope))
-            future = level * sum((1 + growth) ** day for day in range(1, 31))
-            prediction = visits + future * (1 + favorites) * (session / 10) ** 0.2
-            if prediction >= 150_000:
-                rollover = trend(daily[-4:])[0] < 0
-                steady.append((rollover, -prediction, game_id))
-        elif active <= 4 and favorites >= 0.06 and session >= 12:
-            last3 = sum(daily[-3:])
-            velocity = daily[-1] / max(1, last3 / 3)
-            tier = 1 + 0.1 * (favorites >= 0.08) + 0.1 * (favorites >= 0.10)
-            score = last3 * (1 + 8 * favorites) * session * velocity * tier
+            fast_count += growth > 0.09
+            gain = visits * expm1(30 * min(growth, 0.12) * fit_quality)
+            # A large lifetime total can obscure a weak current run rate.
+            recent_share = min(1.0, 8 * max(0, last_three) / visits) if visits else 0.0
+            forecast = visits + gain * recent_share * (1 + 8 * favorite_rate) * (session / 10)
+            if forecast >= 150_000:
+                steady.append((forecast * (0.6 if rollover else 1), game_id))
+        elif len(active) <= 4 and favorite_rate >= 0.06 and session >= 12:
+            velocity_bonus = 1 + min(0.25, max(0, growth))
+            favorites_bonus = 1.15 if favorite_rate >= 0.10 else 1
+            score = last_three * (1 + 8 * favorite_rate) * session
+            score *= velocity_bonus * favorites_bonus
             if score >= 200_000:
-                launches.append((-score, game_id))
+                launches.append((score * (0.6 if rollover else 1), game_id))
 
-    if len(games) >= 100 and (steady_count < 3 or fast_count < 3):
+    if len(games) >= 100 and min(steady_count, fast_count) < 3:
         return []
-    cap = 10 if steady_count >= 30 else 7 if steady_count >= 18 else 4
-    ranked = [game_id for _, _, game_id in sorted(steady)]
-    ranked.extend(game_id for _, game_id in sorted(launches)[:2])
-    return ranked[:cap]
+    limit = 10 if steady_count >= 30 else 7 if steady_count >= 18 else 4
+    candidates = sorted(steady, reverse=True) + sorted(launches, reverse=True)[:2]
+    return [game_id for _, game_id in candidates[:limit]]
 
 
-def solve(source, destination):
-    json.dump(shortlist(json.load(source)["games"]), destination)
+def write_answer(source, destination):
+    json.dump(rank(json.load(source)), destination, separators=(",", ":"))
     destination.write("\n")
 
 
 def main():
     input_dir = Path(os.environ.get("MAKEFUN_INPUT_DIR", "/input"))
+    output_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
     inputs = sorted(input_dir.glob("*.in"))
     if not inputs:
-        solve(sys.stdin, sys.stdout)
+        write_answer(sys.stdin, sys.stdout)
         return
-
-    snapshot = inputs[0]
-    output_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    output = output_dir / snapshot.with_suffix(".out").name
-    with snapshot.open(encoding="utf-8") as source, output.open(
-        "w", encoding="utf-8"
-    ) as destination:
-        solve(source, destination)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for path in inputs:
+        with path.open(encoding="utf-8") as source:
+            with (output_dir / path.with_suffix(".out").name).open(
+                "w", encoding="utf-8"
+            ) as destination:
+                write_answer(source, destination)
 
 
 if __name__ == "__main__":
