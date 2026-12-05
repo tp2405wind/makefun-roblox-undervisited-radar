@@ -1,0 +1,26 @@
+{
+ "n": 2325,
+ "n_bo": 68,
+ "age_bucket_median_fav": {
+  "31-180": 0.04664028864757456,
+  "8-30": 0.04837278560094441,
+  ">180": 0.04432757325319309,
+  "age<=7": 0.04736226319753865
+ },
+ "auc_all_eligible": {
+  "momentum_3d": 0.763,
+  "momentum_7d": 0.732,
+  "acceleration_log": 0.542,
+  "theil_sen_log": 0.769,
+  "ols_log_slope": 0.741,
+  "spike_concentration": 0.684,
+  "volatility_cv": 0.682,
+  "trend_consistency": 0.684,
+  "required_growth": 0.162,
+  "fav_rate": 0.696,
+  "fav_age_adjusted": 0.688,
+  "session": 0.654,
+  "level": 0.843,
+  "slope_ci_width": 0.559
+ }
+}
